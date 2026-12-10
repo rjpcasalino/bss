@@ -100,9 +100,16 @@ sub do_build {
         # Security: EVAL_PERL allows arbitrary Perl in templates; only
         # enable for trusted template sources.
         EVAL_PERL => $ini->val( "build",  "evaluate perl" ) // 0,
+        BASE_URL  => $ini->val( "site",   "base_url" )
+          // $ini->val( "build", "base_url" ) // "",
+        SITE_TITLE => $ini->val( "site",  "title" )
+          // $ini->val( "build", "site_title" ) // "",
+        SITE_DESC => $ini->val( "site",   "description" )
+          // $ini->val( "build", "site_description" ) // "",
         PORT    => $ini->val( "server", "port" )    // "9000",
         HOST    => $ini->val( "server", "host" )    // "localhost"
     );
+    $manifest{BASE_URL} =~ s{/+$}{};
 
 
     # set template toolkit options
@@ -180,6 +187,8 @@ sub run_build {
         $manifest{TT_DIR}
     );
     $manifest{TEMPLATE_MAP} = \%template_map;
+    $manifest{BUILT_PAGES}  = [];
+    $manifest{ABS_SRC}      = abs_path( $manifest{SRC} );
 
     # the actual build
     find(
@@ -204,6 +213,9 @@ sub run_build {
       "--info=$info_flags", "$manifest{SRC}/",
       $manifest{DEST};
     warn "rsync exited with status $rsync_exit\n" if $rsync_exit != 0;
+
+    # Generate robots.txt, sitemap.xml, and feed.xml
+    write_seo_files(%manifest);
 
     # house cleaning
     unlink("exclude.txt");
@@ -370,6 +382,111 @@ sub handle_yaml {
     write_html( $markdown, $yaml, $body, %manifest );
 }
 
+sub extract_description {
+    my ($html) = @_;
+    return '' unless defined $html;
+    my $text = $html;
+    $text =~ s{<(script|style|svg)\b[^>]*>.*?</\1>}{ }gis;
+    $text =~ s{<[^>]+>}{ }gs;
+    $text =~ s{&amp;}{&}gi;
+    $text =~ s{&lt;}{<}gi;
+    $text =~ s{&gt;}{>}gi;
+    $text =~ s{&quot;}{"}gi;
+    $text =~ s{&#39;|&apos;}{'}gi;
+    $text =~ s{\s+}{ }gs;
+    $text =~ s/^\s+|\s+$//g;
+    if ( length($text) > 160 ) {
+        $text = substr( $text, 0, 157 );
+        $text =~ s/\s+\S*$//;
+        $text .= '...';
+    }
+    return $text;
+}
+
+sub xml_escape {
+    my ($s) = @_;
+    return '' unless defined $s;
+    $s =~ s/&/&amp;/g;
+    $s =~ s/</&lt;/g;
+    $s =~ s/>/&gt;/g;
+    $s =~ s/"/&quot;/g;
+    $s =~ s/'/&apos;/g;
+    return $s;
+}
+
+sub write_seo_files {
+    my %manifest = @_;
+    my $dest     = $manifest{DEST};
+    my $base_url = $manifest{BASE_URL} // '';
+
+    # 1. robots.txt (unless user provided one in SRC)
+    my $src_robots = catfile( $manifest{SRC}, 'robots.txt' );
+    unless ( -e $src_robots ) {
+        open my $rfh, ">", catfile( $dest, 'robots.txt' );
+        say $rfh "User-agent: *";
+        say $rfh "Allow: /";
+        say $rfh "Sitemap: $base_url/sitemap.xml" if $base_url;
+        close $rfh;
+    }
+
+    return unless $base_url;
+
+    my @pages = @{ $manifest{BUILT_PAGES} // [] };
+
+    # 2. sitemap.xml
+    open my $sfh, ">", catfile( $dest, 'sitemap.xml' );
+    say $sfh '<?xml version="1.0" encoding="UTF-8"?>';
+    say $sfh '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">';
+    my @sorted_pages = sort { $a->{rel_url} cmp $b->{rel_url} } @pages;
+    for my $p (@sorted_pages) {
+        my $loc = xml_escape( $p->{canonical_url} );
+        say $sfh "  <url>";
+        say $sfh "    <loc>$loc</loc>";
+        say $sfh "    <lastmod>$p->{date}</lastmod>" if $p->{date};
+        say $sfh "  </url>";
+    }
+    say $sfh '</urlset>';
+    close $sfh;
+
+    # 3. feed.xml (RSS 2.0 for posts, newest first)
+    my @posts =
+      sort { ( $b->{date} // '' ) cmp( $a->{date} // '' ) || $b->{rel_url} cmp $a->{rel_url} }
+      grep { ( $_->{layout} // '' ) eq 'post' || $_->{rel_url} =~ m{^/posts/} }
+      @pages;
+
+    my $site_title = xml_escape( $manifest{SITE_TITLE} || $base_url );
+    my $site_desc  = xml_escape( $manifest{SITE_DESC}  || $site_title );
+    my $site_link  = xml_escape("$base_url/");
+
+    open my $ffh, ">", catfile( $dest, 'feed.xml' );
+    say $ffh '<?xml version="1.0" encoding="UTF-8"?>';
+    say $ffh '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">';
+    say $ffh '  <channel>';
+    say $ffh "    <title>$site_title</title>";
+    say $ffh "    <link>$site_link</link>";
+    say $ffh "    <description>$site_desc</description>";
+    say $ffh '    <atom:link href="' . xml_escape("$base_url/feed.xml") . '" rel="self" type="application/rss+xml" />';
+    for my $p (@posts) {
+        my $ptitle = xml_escape( $p->{title} || $p->{rel_url} );
+        my $plink  = xml_escape( $p->{canonical_url} );
+        my $pdesc  = xml_escape( $p->{description} // '' );
+        say $ffh "    <item>";
+        say $ffh "      <title>$ptitle</title>";
+        say $ffh "      <link>$plink</link>";
+        say $ffh "      <guid>$plink</guid>";
+        say $ffh "      <description>$pdesc</description>" if length $pdesc;
+        if ( ( $p->{date} // '' ) =~ /^(\d{4})-(\d{2})-(\d{2})$/ ) {
+            my @months = qw(Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec);
+            my $m = $months[ $2 - 1 ] // 'Jan';
+            say $ffh "      <pubDate>$3 $m $1 00:00:00 +0000</pubDate>";
+        }
+        say $ffh "    </item>";
+    }
+    say $ffh '  </channel>';
+    say $ffh '</rss>';
+    close $ffh;
+}
+
 sub write_html {
     my ( $html, $yaml, $body, %manifest ) = @_;
     $html =~ s/$MD_EXT_RE/\.html/;
@@ -377,16 +494,46 @@ sub write_html {
     my $template = Template->new( $manifest{TT_CONFIG} );
 
     my $rendered_body = markdown($body);
+
+    # Compute relative & canonical URLs
+    my $abs_src  = $manifest{ABS_SRC};
+    my $abs_dir  = abs_path('.');
+    my $rel_dir  = File::Spec->abs2rel( $abs_dir, $abs_src );
+    my $rel_path = ( $rel_dir eq '.' || $rel_dir eq '' ) ? $html : "$rel_dir/$html";
+    $rel_path =~ s{\\}{/}g;
+    my $rel_url = "/$rel_path";
+    $rel_url = "/" if $rel_url eq "/index.html";
+    my $canonical_url = $manifest{BASE_URL} ? "$manifest{BASE_URL}$rel_url" : '';
+
+    # Extract description from frontmatter or rendered body
+    my $description = $yaml->{description} // '';
+    $description = extract_description($rendered_body) unless length $description;
+    $description = $manifest{SITE_DESC} // '' unless length $description;
+
+    # Extract date from YAML or YYYY-MM-DD filename prefix
+    my $date = $yaml->{date} // '';
+    if ( !$date && $html =~ /^(\d{4}-\d{2}-\d{2})-/ ) {
+        $date = $1;
+    }
+
+    my $layout_name = $yaml->{layout} // '';
+
     open my $HTML, ">", $html;
 
     my $vars = {
         title         => $yaml->{title} // '',
+        description   => $description,
+        canonical_url => $canonical_url,
+        rel_url       => $rel_url,
+        base_url      => $manifest{BASE_URL} // '',
+        site_title    => $manifest{SITE_TITLE} // '',
+        layout        => $layout_name,
+        date          => $date,
         body          => [$rendered_body],
         collections   => $manifest{COLLECTIONS},
     };
 
     # Resolve layout name to a template file via the pre-scanned map
-    my $layout_name = $yaml->{layout} // '';
     my $layout_file = $manifest{TEMPLATE_MAP}->{$layout_name};
     unless ( defined $layout_file ) {
         warn "No template found for layout '$layout_name' in $html\n";
@@ -396,6 +543,17 @@ sub write_html {
 
     $template->process( $layout_file, $vars, $HTML )
       or die $template->error();
+    close $HTML;
+
+    push @{ $manifest{BUILT_PAGES} }, {
+        rel_url       => $rel_url,
+        canonical_url => $canonical_url,
+        title         => $yaml->{title} // '',
+        description   => $description,
+        date          => $date,
+        layout        => $layout_name,
+    };
+
     my $title = $yaml->{title} // $html;
     say "$title processed." if $opts{verbose};
 }
