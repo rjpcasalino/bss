@@ -343,18 +343,21 @@ sub bss_new_post {
 		return _send_json($c, 500, '{"error":"src dir not configured"}');
 	}
 
-	my $params = eval { JSON::PP->new->utf8->decode($body) };
-	if ($@) {
-		return _send_json($c, 400, '{"error":"invalid JSON"}');
-	}
+my $params = eval { JSON::PP->new->decode($body) };
+if ($@ || ref($params) ne 'HASH') {
+	return _send_json($c, 400, '{"error":"invalid JSON object"}');
+}
 
-	my $title      = $params->{title}      // '';
-	my $slug       = $params->{slug}       // '';
-	my $collection = $params->{collection} // '';
-	my $layout     = $params->{layout}     // '';
+my $title      = $params->{title}      // '';
+my $slug       = $params->{slug}       // '';
+my $collection = $params->{collection} // '';
+my $layout     = $params->{layout}     // '';
 
-	# Validate required fields
-	unless ($title && $slug && $layout) {
+# Validate required fields and reject nested JSON values.
+unless (!ref($title) && !ref($slug) && !ref($collection) && !ref($layout)
+		&& $title && $slug && $layout) {
+	return _send_json($c, 400, '{"error":"title, slug, and layout are required"}');
+}
 		return _send_json($c, 400, '{"error":"title, slug, and layout are required"}');
 	}
 
