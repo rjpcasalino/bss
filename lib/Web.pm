@@ -386,19 +386,20 @@ sub bss_new_post {
 
 	my $filepath = catfile($dest_dir, $filename);
 
-	if (-e $filepath) {
-		return _send_json($c, 409, '{"error":"file already exists"}');
-	}
-
-	my $front_matter = "---\ntitle: $title\nlayout: $layout\n---\n\n";
-
-	if (open my $fh, '>:encoding(UTF-8)', $filepath) {
-		print $fh $front_matter;
-		close $fh;
-		my $json = JSON::PP->new->utf8->encode({ ok => JSON::PP::true, path => $filepath, filename => $filename });
-		_send_json($c, 200, $json);
-	} else {
-		_send_json($c, 500, '{"error":"cannot create file"}');
+require Fcntl;
+require Errno;
+if (sysopen my $fh, $filepath,
+		Fcntl::O_WRONLY() | Fcntl::O_CREAT() | Fcntl::O_EXCL(), 0666) {
+	binmode $fh, ':encoding(UTF-8)';
+	print $fh $front_matter;
+	close $fh;
+	my $json = JSON::PP->new->utf8->encode({ ok => JSON::PP::true, path => $filepath, filename => $filename });
+	_send_json($c, 200, $json);
+} elsif ($! == Errno::EEXIST()) {
+	_send_json($c, 409, '{"error":"file already exists"}');
+} else {
+	_send_json($c, 500, '{"error":"cannot create file"}');
+}
 	}
 }
 
