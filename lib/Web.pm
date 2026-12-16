@@ -358,8 +358,6 @@ unless (!ref($title) && !ref($slug) && !ref($collection) && !ref($layout)
 		&& $title && $slug && $layout) {
 	return _send_json($c, 400, '{"error":"title, slug, and layout are required"}');
 }
-		return _send_json($c, 400, '{"error":"title, slug, and layout are required"}');
-	}
 
 	# Sanitize slug: allow only alphanumerics, hyphens, underscores
 	if ($slug =~ /[^a-zA-Z0-9\-_]/) {
