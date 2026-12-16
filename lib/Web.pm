@@ -392,7 +392,9 @@ require Errno;
 if (sysopen my $fh, $filepath,
 		Fcntl::O_WRONLY() | Fcntl::O_CREAT() | Fcntl::O_EXCL(), 0666) {
 	binmode $fh, ':encoding(UTF-8)';
-	my $front_matter = "---\ntitle: $title\nlayout: $layout\n---\n\n";
+	my $yaml_title  = JSON::PP->new->allow_nonref->encode("$title");
+	my $yaml_layout = JSON::PP->new->allow_nonref->encode("$layout");
+	my $front_matter = "---\ntitle: $yaml_title\nlayout: $yaml_layout\n---\n\n";
 	print $fh $front_matter;
 	close $fh;
 	my $json = JSON::PP->new->utf8->encode({ ok => JSON::PP::true, path => $filepath, filename => $filename });
@@ -401,6 +403,7 @@ if (sysopen my $fh, $filepath,
 	_send_json($c, 409, '{"error":"file already exists"}');
 } else {
 	_send_json($c, 500, '{"error":"cannot create file"}');
+}
 }
 
 sub _send_json {

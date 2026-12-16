@@ -238,8 +238,8 @@ subtest 'bss_new_post' => sub {
         local $/;
         my $content = <$fh>;
         close $fh;
-        like($content, qr/title: Hello World/, 'File has correct title front matter');
-        like($content, qr/layout: post/, 'File has correct layout front matter');
+        like($content, qr/title: "Hello World"/, 'File has quoted title front matter');
+        like($content, qr/layout: "post"/, 'File has quoted layout front matter');
     }
 
     # Duplicate file rejected
