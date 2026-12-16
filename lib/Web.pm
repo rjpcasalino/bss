@@ -402,8 +402,6 @@ if (sysopen my $fh, $filepath,
 } else {
 	_send_json($c, 500, '{"error":"cannot create file"}');
 }
-	}
-}
 
 sub _send_json {
 	my ($c, $code, $json) = @_;
