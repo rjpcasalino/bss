@@ -1405,8 +1405,12 @@ sub _dev_snippet {
     ['bss-np-title','bss-np-slug','bss-np-layout','bss-np-collection'].forEach(function(id) {
         document.getElementById(id).addEventListener('keydown', function(e) {
             if (e.key === 'Enter') { e.preventDefault(); bssCreatePost(); }
-            if (e.key === 'Escape') { bssCloseNewPost(); }
         });
+    });
+    document.addEventListener('keydown', function(e) {
+        if (e.key === 'Escape' && document.getElementById('bss-new-post-modal').classList.contains('bss-modal-open')) {
+            bssCloseNewPost();
+        }
     });
 
     window.bssCreatePost = function() {
