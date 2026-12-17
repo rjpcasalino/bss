@@ -80,11 +80,4 @@ nix profile install
   prove -l t/
   ```
 
-## Known Issues
-
-- Collection discovery only picks up `.md`/`.markdown` files.
-- If `templates_dir` is placed inside `src`, post-build `.html` cleanup may delete template `.html` files.
-- `rsync` failure logs a warning rather than aborting the build.
-- Because `bss` renders `.html` files in-place inside `src` before `rsync`ing to `dest` and cleaning up, interrupting a build mid-run can leave generated `.html` files in `src`.
-
 See [CODE_REVIEW.md](CODE_REVIEW.md) for historical code review notes.

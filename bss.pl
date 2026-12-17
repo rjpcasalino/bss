@@ -36,6 +36,7 @@ use Config::IniFiles;
 use Cwd qw(abs_path realpath);
 use Data::Dumper;
 use File::Find;
+use File::Path qw(make_path);
 use File::Basename;
 use File::Spec::Functions qw(catfile);
 use FindBin qw($Bin);
@@ -166,8 +167,16 @@ sub run_build {
             sub {
                 return unless -f $_;
                 return if $_ =~ $EDITOR_JUNK_RE;
-                return unless $_ =~ $MD_EXT_RE;
-                ( my $name = $_ ) =~ s/$MD_EXT_RE/\.html/;
+                my $name;
+                if ( $_ =~ $MD_EXT_RE ) {
+                    ( $name = $_ ) =~ s/$MD_EXT_RE/\.html/;
+                }
+                elsif ( $_ =~ /\.html?$/i ) {
+                    $name = $_;
+                }
+                else {
+                    return;
+                }
                 push @{ $collections{$dir} }, $name unless $seen{$name}++;
             },
             $col_dir
@@ -189,8 +198,10 @@ sub run_build {
     $manifest{TEMPLATE_MAP} = \%template_map;
     $manifest{BUILT_PAGES}  = [];
     $manifest{ABS_SRC}      = abs_path( $manifest{SRC} );
+    make_path( $manifest{DEST} ) unless -d $manifest{DEST};
+    $manifest{ABS_DEST}     = abs_path( $manifest{DEST} );
 
-    # the actual build
+    # the actual build (writes rendered HTML directly into DEST, never modifying SRC)
     find(
         {
             wanted => sub { build(%manifest) }
@@ -198,7 +209,7 @@ sub run_build {
         $manifest{SRC}
     );
 
-    # rsync
+    # rsync static assets from SRC to DEST
     open my $exclude_fh, ">", "exclude.txt";
     my @excludes = split /,/, $manifest{EXCLUDE};
     for my $line (@excludes) {
@@ -212,19 +223,13 @@ sub run_build {
     my $rsync_exit = system "rsync", "-avmh", "--exclude-from=exclude.txt",
       "--info=$info_flags", "$manifest{SRC}/",
       $manifest{DEST};
-    warn "rsync exited with status $rsync_exit\n" if $rsync_exit != 0;
+    unlink("exclude.txt");
+    if ( $rsync_exit != 0 ) {
+        die "bss: rsync failed with exit status " . ( $rsync_exit >> 8 ) . "\n";
+    }
 
     # Generate robots.txt, sitemap.xml, and feed.xml
     write_seo_files(%manifest);
-
-    # house cleaning
-    unlink("exclude.txt");
-    find(
-        sub {
-            if ( $_ =~ /.html$/ ) { unlink($_) }
-        },
-        $manifest{SRC}
-    );
 
     # Gather stats and write build metadata
     my $elapsed_ms = int( ( time() - $start_time ) * 1000 );
@@ -518,7 +523,12 @@ sub write_html {
 
     my $layout_name = $yaml->{layout} // '';
 
-    open my $HTML, ">", $html;
+    my $dest_dir = ( $rel_dir eq '.' || $rel_dir eq '' )
+      ? $manifest{ABS_DEST}
+      : File::Spec->catdir( $manifest{ABS_DEST}, $rel_dir );
+    make_path($dest_dir) unless -d $dest_dir;
+    my $out_path = File::Spec->catfile( $dest_dir, $html );
+    open my $HTML, ">", $out_path or die "bss: cannot write $out_path: $!\n";
 
     my $vars = {
         title         => $yaml->{title} // '',
