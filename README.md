@@ -1,103 +1,90 @@
-**this is a work in progress!**
+# bss — boring static site generator
 
-# bss - boring static site generator
-
-A boring (and simple...) static site generator written in Perl with a little help from rsync.
+A boring (and simple) static site generator written in Perl with a little help from `rsync`, Template Toolkit, and a built-in local dev server with live reload and in-browser editing.
 
 ## Getting Started
 
-bss reads manifest.ini for its configuration options:
-	
-	[build]
-	src=/the/path/to/your/site/src/
-	dest=/home/you/websites/_site/
-	templates=src/templates
-	collections=posts
-	exclude=*.md,*.markdown,templates,junk
-	encoding=UTF-8
-	evaluate perl=0 # use perl false boolen value; this only works on template files
-	[server]
-	port=8090
+`bss` reads `manifest.ini` in the current working directory:
 
-Pages begin (as in Jekyll) with a YAML "front matter" block:  
+```ini
+[build]
+src=src
+dest=_site
+templates_dir=templates
+collections=posts
+exclude=*.md,*.markdown,templates,junk
+encoding=UTF-8
+# Set to 1 to allow [% PERL %] blocks in templates (disabled by default)
+evaluate perl=0
 
-	---
-	title: Nine Stories
-	layout: default 
-        author: J.D. Salinger 
-	---
-		A Perfect Day for Bananafish wherein Seymour ends his own life.
-
-Template file types can be any of: `.tmpl, .template, .html, .tt, .tt2`.
-
-See: http://www.template-toolkit.org/index.html
-
-One can define partials and such for use in templates or layouts or what have you:
+[server]
+port=9000
 ```
+
+### Front Matter & Markdown
+
+Pages begin (as in Jekyll) with a YAML front matter block:
+
+```markdown
+---
+title: Nine Stories
+layout: default
+author: J.D. Salinger
+---
+
+A Perfect Day for Bananafish wherein Seymour ends his own life.
+```
+
+### Templates & Partials
+
+Template files use [Template Toolkit](http://www.template-toolkit.org/index.html) and can use any of these extensions: `.tmpl`, `.template`, `.html`, `.tt`, `.tt2`.
+
+You can include partials from your `templates_dir`:
+
+```tt
 [% footer = 'partials/footer.tt' %]
 [% INCLUDE $footer %]
 ```
 
-A simple web server is included but one would be wise in using it only for local development purposes.
-Ensure the `BSS_DOCROOT` ENV var is set.
+## Usage
 
-An example:
+```bash
+# Build the site into `dest`
+bss build
 
+# Build, watch `src` for changes, and start the local dev server
+BSS_DOCROOT=/path/to/your/_site bss build --server
 ```
-$ BSS_DOCROOT=/path/to/your/_site bss build --server
-# otherwise defaults to "_site"
+
+- `BSS_DOCROOT` defaults to `_site` if unset.
+- The dev server defaults to port `9000` (configurable via `[server] port` in `manifest.ini`) and includes live hot-reload, an in-browser source/template editor, and a **New Post** modal (`/__bss/new`). Use it for local development only.
+- Short flags: `-s` (`--server`), `-v` (`--verbose`), `-h` (`--help`).
+
+## Building with Nix
+
+```bash
+# Build locally (produces ./result/bin/bss)
+nix build
+
+# Or install into your Nix profile
+nix profile install
 ```
 
-Short flags are available: `-s` for `--server`, `-v` for `--verbose`, `-h` for `--help`.
+*(If flakes aren't enabled globally in your `nix.conf`, add `--extra-experimental-features 'nix-command flakes'`.)*
 
-#### build with nix
-```
-$ nix build --extra-experimental-features nix-command --extra-experimental-features flakes
+## Examples & Tests
 
-# this will place bss in your nix profile so it's "installed" in a sense. This is the replacement for nix-env
-
-$ nix profile --extra-experimental-features nix-command --extra-experimental-features flakes install
-
-# or just
-$ nix build
-# and copy the result/bin/bss to run/wrappers/bin
-# this won't survive a reboot.
-```
+- Starter sites live in `examples/` (`blog`, `minimal`, `photoblog`, `portfolio`, `resume`, `wiki`).
+- Run the test suite:
+  ```bash
+  prove -l t/
+  ```
 
 ## Known Issues
-- [ ] Collection discovery only picks up `.md`/`.markdown` extensions
-- [ ] If the template directory is under `SRC`, the post-build HTML cleanup may delete template `.html` files
-- [ ] `system "rsync"` failure is warned but does not abort the build
 
-## Code Review Notes
+- Collection discovery only picks up `.md`/`.markdown` files.
+- If `templates_dir` is placed inside `src`, post-build `.html` cleanup may delete template `.html` files.
+- `rsync` failure logs a warning rather than aborting the build.
+- Because `bss` renders `.html` files in-place inside `src` before `rsync`ing to `dest` and cleaning up, interrupting a build mid-run can leave generated `.html` files in `src`.
 
-A frank review of the codebase by Claude Opus:
-
-**Bugs fixed:**
-- `lookup_file` in Web.pm was missing its final `return` statement — the function would always return `undef`
-- MIME types for GIF and JPEG were `text/gif` and `text/jpeg` instead of `image/gif` and `image/jpeg`
-- Path traversal regex used `\\.` (literal backslash + any char) instead of `\.\.` (two literal dots)
-- YAML front matter was being stripped line-by-line in `write_html`, which never actually matched the multi-line block; now stripped properly before markdown conversion
-- `undef $/` permanently clobbered the global input record separator; now `local $/`
-- `next` was used inside `find()` callbacks (which are subs, not loops); changed to `return`
-- Operator precedence bug: `do_build() if ... or die` — the `or` binds more loosely than `and`, causing `die` to always execute on non-build commands
-- `mkdir DEST` was immediately followed by `rm -rf DEST` — the mkdir was pointless, and the rm deleted user content; removed the rm
-- HTML typo `<.p>` in redirect response
-- `.git_ignore` renamed to `.gitignore` so Git actually reads it
-- Template directory pruning used `$_ =~ /$config{TT_DIR}/` which compared a basename against an absolute path — never matched; fixed to use `abs_path($File::Find::name)`
-- `no warnings "uninitialized"` removed — proper `//` defaults added for `$yaml->{title}`, `$yaml->{layout}`, and `$config{COLLECTIONS}`
-- Image extension regex had operator precedence bug (`\.png|\.jpg|...` — only last alternative was anchored); fixed to `\.(png|jpe?g|gif|svg)$`
-- `\&build(%config)` in wanted callback — unnecessary reference operator removed
-- `$config{COLLECTIONS} = \%collections` was inside the for loop; moved outside
-
-**Performance improvements:**
-- Template lookup in `write_html` previously ran `find()` over the template directory for every markdown file processed. Replaced with a one-time pre-scan that builds a `%template_map` hash, reducing build time from O(n×m) to O(n+m) where n=files and m=templates.
-- MIME type hash in Web.pm moved from per-request allocation to package-level declaration.
-
-**Security notes:**
-- `EVAL_PERL` in Template Toolkit config allows arbitrary Perl execution — documented the risk with an inline comment. Disabled by default (`// 0`).
-- `rsync` exit status is now checked and warned on failure.
-
-**Remaining observations:**
-- There are no tests. Even basic tests for YAML parsing, markdown conversion, and the web server would catch regressions.
-- The `find()` + `rsync` build pipeline is fragile: files are converted in-place in `SRC` then rsync'd to `DEST`, then the HTML files are deleted from `SRC`. If the process is interrupted, `SRC` is left dirty.
+See [CODE_REVIEW.md](CODE_REVIEW.md) for historical code review notes.
