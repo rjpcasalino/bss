@@ -290,6 +290,82 @@ INI
     }
 };
 
+# --- Test collection_items & collection_titles end-to-end via bss.pl ---
+subtest 'collection_items uses front matter title over filename slug' => sub {
+    eval { require Template; require Config::IniFiles; require YAML; require Text::Markdown };
+    plan skip_all => 'Required Perl modules not available' if $@;
+    my $rsync_ok = system('rsync --version > /dev/null 2>&1') == 0;
+    plan skip_all => 'rsync not available' unless $rsync_ok;
+
+    my $tmp       = tempdir(CLEANUP => 1);
+    my $src       = catdir($tmp, 'src');
+    my $posts_dir = catdir($src, 'posts');
+    my $dest      = catdir($tmp, '_site');
+    my $templates = catdir($tmp, 'templates');
+    make_path($posts_dir, $dest, $templates);
+
+    _write_file(catfile($templates, 'index.tmpl'), <<'TMPL');
+<html><body>
+[% FOREACH post = collection_items.posts %]
+<p class="item"><span>[% post.month_short %] [% post.year %]</span> <a href="[% post.url %]">[% post.title %]</a></p>
+[% END %]
+</body></html>
+TMPL
+
+    _write_file(catfile($templates, 'post.tmpl'), <<'TMPL');
+<html><head><title>[% title %]</title></head><body>[% body.join('') %]</body></html>
+TMPL
+
+    _write_file(catfile($src, 'index.md'), "---\ntitle: Home\nlayout: index\n---\nWelcome\n");
+
+    # Post whose filename still says "Homelab" while front matter title says "Homenet"
+    _write_file(
+        catfile($posts_dir, '2026-12-15-Making-IPv6-Effortless-on-a-Homelab-LAN.md'),
+        "---\ntitle: 'Making IPv6 Effortless on a Homenet LAN'\nlayout: post\n---\nIPv6 body.\n"
+    );
+
+    # Older post without a front matter title (tests filename fallback & newest-first sort)
+    _write_file(
+        catfile($posts_dir, '2025-05-01-Fallback_Filename-Post.md'),
+        "---\nlayout: post\n---\nFallback body.\n"
+    );
+
+    _write_file(catfile($tmp, 'manifest.ini'), <<"INI");
+[build]
+src=$src
+dest=$dest
+templates_dir=$templates
+collections=posts
+exclude=*.md,templates
+INI
+
+    my $orig_dir = Cwd::getcwd();
+    chdir $tmp;
+    my $rc = system($^X, "$repo_dir/bss.pl", 'build');
+    chdir $orig_dir;
+
+    is($rc, 0, 'bss.pl build exited cleanly');
+    open my $fh, '<', catfile($dest, 'index.html');
+    local $/;
+    my $html = <$fh>;
+    close $fh;
+
+    like(
+        $html,
+        qr{<span>Dec 2026</span>\s*<a href="posts/2026-12-15-Making-IPv6-Effortless-on-a-Homelab-LAN\.html">Making IPv6 Effortless on a Homenet LAN</a>},
+        'Front matter title rendered instead of filename slug while preserving URL'
+    );
+    unlike($html, qr{>Making IPv6 Effortless on a Homelab LAN<}, 'Stale filename title not displayed');
+    like(
+        $html,
+        qr{<span>May 2025</span>\s*<a href="posts/2025-05-01-Fallback_Filename-Post\.html">Fallback Filename Post</a>},
+        'Fallback filename title works when front matter title is omitted'
+    );
+    my $pos_2026 = index($html, 'Dec 2026');
+    my $pos_2025 = index($html, 'May 2025');
+    ok($pos_2026 >= 0 && $pos_2025 > $pos_2026, 'collection_items sorted newest-first');
+};
+
 done_testing();
 
 sub _write_file {

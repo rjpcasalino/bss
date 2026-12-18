@@ -46,6 +46,16 @@ You can include partials from your `templates_dir`:
 [% INCLUDE $footer %]
 ```
 
+For each directory listed in `collections` (e.g. `collections=posts`), templates receive:
+- `collection_items.<name>` — items sorted newest-first with front matter metadata (`title`, `url`, `file`, `date`, `year`, `month`, `month_short`, `day`, `author`, `description`), falling back to a cleaned filename title if `title` is omitted in front matter:
+  ```tt
+  [% FOREACH post = collection_items.posts %]
+    <p>[% post.month_short %] [% post.year %] <a href="[% post.url %]">[% post.title %]</a></p>
+  [% END %]
+  ```
+- `collection_titles.<name>.<file>` — lookup map from `.html` filename to front matter `title`.
+- `collections.<name>` — flat list of `.html` filenames (kept for backwards compatibility).
+
 ## Usage
 
 ```bash

@@ -155,34 +155,111 @@ sub run_build {
       defined( $manifest{COLLECTIONS} ) && !ref( $manifest{COLLECTIONS} )
       ? split( /,/, $manifest{COLLECTIONS} )
       : ();
-    my %collections = ();
+    my %collections       = ();
+    my %collection_items  = ();
+    my %collection_titles = ();
+    my @month_names       = qw(Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec);
     for my $dir (@collections) {
         $dir =~ s/^\s+|\s+$//g;    # trim whitespace from collection names
         next if exists $collections{$dir};    # skip duplicate collection names
-        my %seen;                              # deduplicate entries
-        $collections{$dir} = [];
+        my %entries_by_name;                  # deduplicate entries (.md wins over .html)
+        $collections{$dir}       = [];
+        $collection_items{$dir}  = [];
+        $collection_titles{$dir} = {};
         my $col_dir = File::Spec->catfile( $manifest{SRC}, $dir );
         next unless -d $col_dir;
         find(
             sub {
                 return unless -f $_;
                 return if $_ =~ $EDITOR_JUNK_RE;
-                my $name;
+                my ( $name, $is_md );
                 if ( $_ =~ $MD_EXT_RE ) {
                     ( $name = $_ ) =~ s/$MD_EXT_RE/\.html/;
+                    $is_md = 1;
                 }
                 elsif ( $_ =~ /\.html?$/i ) {
-                    $name = $_;
+                    $name  = $_;
+                    $is_md = 0;
                 }
                 else {
                     return;
                 }
-                push @{ $collections{$dir} }, $name unless $seen{$name}++;
+
+                # Prefer Markdown source over leftover/raw .html if both exist
+                if ( exists $entries_by_name{$name} ) {
+                    return unless $is_md && !$entries_by_name{$name}->{is_md};
+                }
+
+                my $yaml = {};
+                if ($is_md) {
+                    open my $fh, '<', $_;
+                    local $/;
+                    my $raw = <$fh>;
+                    close $fh;
+                    if ( defined $raw && $raw =~ /\A---(.+?)---\s*/s ) {
+                        my $parsed = eval { Load($1) };
+                        $yaml = $parsed if ref($parsed) eq 'HASH';
+                    }
+                }
+
+                my $fallback_title = $name;
+                $fallback_title =~ s/^\d{4}-\d{2}-\d{2}-//;
+                $fallback_title =~ s/\.html?$//i;
+                $fallback_title =~ s/[-_]+/ /g;
+
+                my $item_title =
+                  ( defined $yaml->{title} && length $yaml->{title} )
+                  ? $yaml->{title}
+                  : $fallback_title;
+
+                my $item_date = $yaml->{date} // '';
+                if ( !$item_date && $name =~ /^(\d{4}-\d{2}-\d{2})-/ ) {
+                    $item_date = $1;
+                }
+
+                my ( $year, $month, $day, $month_short ) = ( '', '', '', '' );
+                if ( $item_date =~ /^(\d{4})-(\d{2})-(\d{2})$/ ) {
+                    ( $year, $month, $day ) = ( $1, $2, $3 );
+                    $month_short = $month_names[ $month - 1 ] // '';
+                }
+
+                $entries_by_name{$name} = {
+                    is_md => $is_md,
+                    item  => {
+                        file        => $name,
+                        url         => "$dir/$name",
+                        title       => $item_title,
+                        date        => $item_date,
+                        year        => $year,
+                        month       => $month,
+                        month_short => $month_short,
+                        day         => $day,
+                        author      => $yaml->{author}      // '',
+                        description => $yaml->{description} // '',
+                    },
+                };
             },
             $col_dir
         );
+
+        my @names = sort keys %entries_by_name;
+        $collections{$dir} = \@names;
+        for my $n (@names) {
+            $collection_titles{$dir}{$n} = $entries_by_name{$n}->{item}->{title};
+        }
+        my @sorted_items =
+          sort {
+            ( $b->{date} // '' ) cmp( $a->{date} // '' )
+              || $b->{file} cmp $a->{file}
+          }
+          map { $entries_by_name{$_}->{item} } @names;
+        $collection_items{$dir} = \@sorted_items;
     }
-    $manifest{COLLECTIONS} = \%collections if @collections;
+    if (@collections) {
+        $manifest{COLLECTIONS}       = \%collections;
+        $manifest{COLLECTION_ITEMS}  = \%collection_items;
+        $manifest{COLLECTION_TITLES} = \%collection_titles;
+    }
 
     # Pre-scan template directory to build a layout lookup table
     my %template_map;
@@ -538,9 +615,11 @@ sub write_html {
         base_url      => $manifest{BASE_URL} // '',
         site_title    => $manifest{SITE_TITLE} // '',
         layout        => $layout_name,
-        date          => $date,
-        body          => [$rendered_body],
-        collections   => $manifest{COLLECTIONS},
+        date              => $date,
+        body              => [$rendered_body],
+        collections       => $manifest{COLLECTIONS},
+        collection_items  => $manifest{COLLECTION_ITEMS},
+        collection_titles => $manifest{COLLECTION_TITLES},
     };
 
     # Resolve layout name to a template file via the pre-scanned map

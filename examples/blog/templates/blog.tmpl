@@ -12,9 +12,9 @@
     <hr style="margin: 2rem 0;">
     <h2>&sect; Posts</h2>
     <ul style="list-style: none; padding: 0;">
-    [% FOREACH c = collections.posts.sort.reverse %]
+    [% FOREACH post = collection_items.posts %]
         <li style="margin: 0.5rem 0;">
-            <a href="posts/[% c %]">[% c.replace('(-|_|\.html|[0-9])', ' ') %]</a>
+            <a href="[% post.url %]">[% post.title %]</a>
         </li>
     [% END %]
     </ul>
